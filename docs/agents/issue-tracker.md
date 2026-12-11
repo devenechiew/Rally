@@ -13,6 +13,30 @@ Issues and specs for this repo live as GitHub issues. Use the `gh` CLI for all o
 
 Infer the repo from `git remote -v`; `gh` does this automatically when run inside a clone.
 
+## When `gh issue` is unavailable: REST via `gh api`
+
+Some environments (Claude Code cloud sessions, for one) refuse `gh issue` and `gh pr` and allow only `gh api` against the REST API. When a `gh issue` command is refused, use these equivalents instead. Run them inside the clone: `gh api` fills in `{owner}` and `{repo}` from the git remote. Keep the single quotes around paths so the shell leaves the braces alone.
+
+- **Create an issue**: pass the body through a quoted heredoc so it can span lines. Add `-f 'labels[]=<label>'` once per label.
+
+  ```bash
+  gh api 'repos/{owner}/{repo}/issues' -f title="..." -f body="$(cat <<'EOF'
+  ...
+  EOF
+  )" --jq '{number, html_url}'
+  ```
+
+- **Read an issue**: `gh api 'repos/{owner}/{repo}/issues/<number>' --jq '{number, title, state, body, labels: [.labels[].name], assignees: [.assignees[].login]}'`, then its comments: `gh api 'repos/{owner}/{repo}/issues/<number>/comments?per_page=100' --jq '[.[] | {author: .user.login, body}]'`.
+- **List issues**: `gh api -X GET 'repos/{owner}/{repo}/issues' -f state=open -f labels=<label> -f per_page=100 -f page=1 --jq '[.[] | select(.pull_request | not) | {number, title, body, labels: [.labels[].name]}]'`. The endpoint returns pull requests too; the `select` drops them. `labels` takes a comma-separated list and matches issues that have all of them. Page with `page=2`, `page=3`, … until a page comes back short; don't rely on `--paginate`, which can stop after the first page. Comments aren't included: fetch them per issue as above.
+- **Comment on an issue**: `gh api 'repos/{owner}/{repo}/issues/<number>/comments' -f body="..."`
+- **Apply a label**: `gh api 'repos/{owner}/{repo}/issues/<number>/labels' -f 'labels[]=<label>'`. Applying a label that doesn't exist yet creates it with a default colour.
+- **Remove a label**: `gh api -X DELETE 'repos/{owner}/{repo}/issues/<number>/labels/<label>'`. URL-encode the label name if it contains a space (`%20`).
+- **Create a label up front**: `gh api 'repos/{owner}/{repo}/labels' -f name=<label> -f color=<6-hex, no #> -f description="..."`. List the existing ones with `gh api 'repos/{owner}/{repo}/labels?per_page=100' --jq '[.[].name]'`.
+- **Close**: comment first (as above), then `gh api -X PATCH 'repos/{owner}/{repo}/issues/<number>' -f state=closed -f state_reason=completed`. Use `state_reason=not_planned` for `wontfix`.
+- **Assign yourself**: `gh api 'repos/{owner}/{repo}/issues/<number>/assignees' -f "assignees[]=$(gh api user --jq .login)"`
+- **Attach a sub-issue** (wayfinding): `gh api 'repos/{owner}/{repo}/issues/<map>/sub_issues' -F sub_issue_id=<child-db-id>`, where `<child-db-id>` is `gh api 'repos/{owner}/{repo}/issues/<child>' --jq .id` (the database id, not the `#number`). Use `-F` here, not `-f`, so the id is sent as a number.
+- **Pull requests** (only if the flag below is `yes`): read with `gh api 'repos/{owner}/{repo}/pulls/<number>'` and get the diff with `gh api -H 'Accept: application/vnd.github.diff' 'repos/{owner}/{repo}/pulls/<number>'`. Comments, labels and closing go through the same `issues/<number>/…` endpoints as above, because GitHub treats every PR as an issue too.
+
 ## Pull requests as a triage surface
 
 **PRs as a request surface: no.** _(Set to `yes` if this repo treats external PRs as feature requests; `/triage` reads this flag.)_
@@ -27,11 +51,11 @@ GitHub shares one number space across issues and PRs, so a bare `#42` may be eit
 
 ## When a skill says "publish to the issue tracker"
 
-Create a GitHub issue.
+Create a GitHub issue (`gh issue create`, or the `gh api` equivalent above).
 
 ## When a skill says "fetch the relevant ticket"
 
-Run `gh issue view <number> --comments`.
+Run `gh issue view <number> --comments`, or the `gh api` read commands above.
 
 ## Wayfinding operations
 
